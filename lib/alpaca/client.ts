@@ -119,6 +119,54 @@ export async function getLatestTrade(symbol: string): Promise<LatestTrade> {
   return { price: res.trade.p, at: res.trade.t }
 }
 
+export interface DailyBar {
+  /** Midnight ET of the trading day. */
+  t: string
+  o: number
+  c: number
+}
+
+/** Split- and dividend-adjusted daily bars from `start` (YYYY-MM-DD) up to now, oldest first. */
+export async function getDailyBars(
+  symbols: string[],
+  start: string
+): Promise<Record<string, DailyBar[]>> {
+  const params = new URLSearchParams({
+    symbols: symbols.join(","),
+    timeframe: "1Day",
+    start,
+    adjustment: "all",
+    feed: env.alpacaDataFeed,
+    limit: "10000",
+  })
+  const res = await request<{ bars: Record<string, DailyBar[]> | null }>(
+    "GET",
+    `/v2/stocks/bars?${params}`,
+    undefined,
+    ALPACA_DATA_URL
+  )
+  return res.bars ?? {}
+}
+
+export interface AlpacaAccount {
+  equity: string
+  created_at: string
+}
+
+export const getAccount = () => request<AlpacaAccount>("GET", "/v2/account")
+
+export interface PortfolioHistory {
+  /** Unix seconds, 20:00 ET of each trading day. Today only appears once it is over. */
+  timestamp: number[]
+  equity: (number | null)[]
+}
+
+export const getPortfolioHistory = () =>
+  request<PortfolioHistory>(
+    "GET",
+    "/v2/account/portfolio/history?period=all&timeframe=1D"
+  )
+
 export interface MarketClock {
   is_open: boolean
   next_open: string

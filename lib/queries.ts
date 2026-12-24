@@ -20,6 +20,7 @@ import {
   DATA_VERSION_KEY,
   LAST_RUN_KEY,
 } from "@/lib/pipeline/poll"
+import { loadPortfolio, type Portfolio } from "@/lib/portfolio"
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null)
 
@@ -290,4 +291,17 @@ export async function getDashboard(version: string): Promise<Dashboard> {
     listRuns(),
   ])
   return { stats, trades, filings, runs }
+}
+
+/** Prices move without a `dashboard_version` bump, so this expires on time alone. */
+export async function getPortfolio(): Promise<Portfolio> {
+  "use cache: remote"
+  cacheLife({ stale: 60, revalidate: 60, expire: 300 })
+  try {
+    return await loadPortfolio()
+  } catch (err) {
+    // Logged here: production masks the message once it leaves the cached function.
+    console.error(`[synra] portfolio chart failed: ${(err as Error).message}`)
+    throw err
+  }
 }

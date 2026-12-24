@@ -41,7 +41,7 @@ The schema is declared once in `lib/db/schema.ts`. To add or change a table:
 
 `bun run db:studio` opens Drizzle Studio to browse the data.
 
-Open http://localhost:3000. The dashboard shows signal tiles, the posted trades (click a row for the insider's month-by-year trading grid and the trades behind it), the full pipeline log, and run history. The page is read-only: runs only start when the cron endpoint below is called. Nothing polls on its own. To run one locally, with the dev server up: `curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/poll`. To rescan, delete the cursor first: `DELETE FROM kv WHERE key = 'feed_cursor_updated'` (the next run looks back `INITIAL_LOOKBACK_HOURS`).
+Open http://localhost:3000. The dashboard shows a chart of the Alpaca paper account's value against $50,000 put into each of SPY and VOO at the December 23, 2026 open (`BENCHMARK_START` and `BENCHMARK_AMOUNT` in `lib/portfolio.ts`; hypothetical, no orders are placed), signal tiles, the posted trades (click a row for the insider's month-by-year trading grid and the trades behind it), the full pipeline log, and run history. The page is read-only: runs only start when the cron endpoint below is called. Nothing polls on its own. To run one locally, with the dev server up: `curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/poll`. To rescan, delete the cursor first: `DELETE FROM kv WHERE key = 'feed_cursor_updated'` (the next run looks back `INITIAL_LOOKBACK_HOURS`).
 
 Other commands:
 
