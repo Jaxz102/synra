@@ -29,7 +29,7 @@ import {
 import { DeadlineExceeded, remainingMs, withDeadline } from "@/lib/deadline"
 import { env } from "@/lib/env"
 import { getMarketCap } from "@/lib/finnhub/client"
-import { fmtMoney, fmtMoneyCompact } from "@/lib/format"
+import { fmtMoney, fmtMoneyCompact, fmtReturn } from "@/lib/format"
 import { type FootnoteReview, reviewFootnotes } from "@/lib/pipeline/footnotes"
 import {
   CLASSIFIER,
@@ -40,6 +40,12 @@ import {
   insiderVerdict,
   upsertInsider,
 } from "@/lib/pipeline/insiders"
+import {
+  cancelSells,
+  placeSells,
+  reconcileSells,
+  takeProfitPrice,
+} from "@/lib/pipeline/sells"
 import { cikPadded, filingIndexHtmlUrl } from "@/lib/sec/client"
 import { fetchFeedDelta, type FeedFiling } from "@/lib/sec/feed"
 import {
@@ -276,6 +282,7 @@ async function postTrade(
       ? Number(order.filled_avg_price)
       : null,
     alpacaFilledAt: order.filled_at ? new Date(order.filled_at) : null,
+    alpacaSymbol: order.symbol,
   }
 
   await getDb().transaction(async (tx) => {
@@ -301,7 +308,12 @@ async function postTrade(
     await upsertInsider(tx, row)
     await tx
       .insert(trades)
-      .values({ id: form.accession, ...tradeRow })
+      .values({
+        id: form.accession,
+        ...tradeRow,
+        // Only on insert: a trade posted before take-profit selling existed stays unmanaged.
+        takeProfitPrice: takeProfitPrice(Number(order.filled_avg_price)),
+      })
       .onConflictDoUpdate({
         target: trades.id,
         set: { ...tradeRow, updatedAt: now },
@@ -328,6 +340,8 @@ async function placeBuy(
       /client_order_id must be unique/i.test(err.message)
     )
       return getOrderByClientId(accession)
+    // An order on the other side of this symbol is still open; retried on a later run.
+    if (/wash trade/i.test(err.message)) throw err
     if (err.status >= 400 && err.status < 500 && err.status !== 429)
       return { refused: err.message }
     throw err
@@ -357,7 +371,29 @@ async function awaitFill(
     await sleep(1_000)
     order = await getOrder(order.id)
   }
+  // It could still fill, so the bought quantity isn't known yet; a later run picks the order up again.
+  if (!FINAL_ORDER_STATUSES.has(order.status))
+    throw new Error(`Alpaca order ${order.id} is still ${order.status}`)
   return order
+}
+
+/**
+ * Alpaca rejects a market buy while a sell of the same symbol is open (wash trade protection), so the symbol's
+ * take-profit sells are cancelled for the buy and placed again whatever its outcome.
+ */
+async function buy(
+  accession: string,
+  asset: AlpacaAsset,
+  price: number,
+  log: (m: string) => void
+): Promise<AlpacaOrder | { refused: string }> {
+  try {
+    await cancelSells(asset.symbol, log)
+    const placed = await placeBuy(accession, asset, price)
+    return "refused" in placed ? placed : await awaitFill(placed, log)
+  } finally {
+    await placeSells(log, asset.symbol)
+  }
 }
 
 function tickerCandidates(raw: string | null): string[] {
@@ -378,8 +414,6 @@ async function findAsset(ticker: string | null): Promise<AlpacaAsset | null> {
   }
   return null
 }
-
-const fmtPremium = (p: number) => `${p >= 0 ? "+" : ""}${(p * 100).toFixed(1)}%`
 
 async function latestPrice(symbol: string): Promise<number | null> {
   try {
@@ -511,6 +545,7 @@ async function evaluateFiling(
   let premium: number | null = null
   if (order) {
     marketCap = await getMarketCap(asset.symbol)
+    order = await awaitFill(order, log)
   } else {
     if (!(await marketOpen())) {
       await finishFiling(
@@ -532,7 +567,7 @@ async function evaluateFiling(
     if (premium > MAX_PRICE_PREMIUM)
       return skip(
         "skipped_price",
-        `Current ${fmtMoney(quotePrice, 2)} is ${fmtPremium(premium)} vs the filing's ${fmtMoney(trade.avgPrice, 2)} (max +${MAX_PRICE_PREMIUM * 100}%)`
+        `Current ${fmtMoney(quotePrice, 2)} is ${fmtReturn(premium)} vs the filing's ${fmtMoney(trade.avgPrice, 2)} (max +${MAX_PRICE_PREMIUM * 100}%)`
       )
 
     // Step 7: market capitalization of at least $100M.
@@ -560,16 +595,15 @@ async function evaluateFiling(
         `Not a normal open-market purchase (${footnoteReview.category}): ${footnoteReview.reason}`
       )
 
-    const placed = await placeBuy(f.accession, asset, quotePrice)
-    if ("refused" in placed)
+    const bought = await buy(f.accession, asset, quotePrice, log)
+    if ("refused" in bought)
       return skip(
         "skipped_order",
-        `Alpaca refused the order: ${placed.refused}`
+        `Alpaca refused the order: ${bought.refused}`
       )
-    order = placed
+    order = bought
   }
 
-  order = await awaitFill(order, log)
   const filledQty = Number(order.filled_qty ?? 0)
   if (!(filledQty > 0))
     return skip("skipped_order", `Alpaca order ${order.status} without a fill`)
@@ -589,12 +623,13 @@ async function evaluateFiling(
   await finishFiling(
     f.accession,
     "posted",
-    `Opportunistic: ${insider.summary} ${premium === null ? "" : `Price ${fmtMoney(quotePrice, 2)} (${fmtPremium(premium)} vs filing), `}cap ${fmtMoneyCompact(marketCap)}, ${footnoteReview ? "footnotes: open market, " : ""}bought ${filledQty} @ ${fmtMoney(fill, 2)}.`,
+    `Opportunistic: ${insider.summary} ${premium === null ? "" : `Price ${fmtMoney(quotePrice, 2)} (${fmtReturn(premium)} vs filing), `}cap ${fmtMoneyCompact(marketCap)}, ${footnoteReview ? "footnotes: open market, " : ""}bought ${filledQty} @ ${fmtMoney(fill, 2)}.`,
     form,
     runId,
     true,
     footnoteReview
   )
+  await placeSells(log, asset.symbol)
   log(
     `  POSTED ${label}: ${trade.shares.toLocaleString()} sh ≈ $${(trade.value ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`
   )
@@ -724,6 +759,8 @@ async function poll(
         "ALPACA_KEY, ALPACA_SECRET, FINNHUB_API_KEY and MIMO_API_KEY must be set"
       )
     await kvSet(LAST_RUN_KEY, startedAt)
+    // Before the feed, so a busy one can't use up the run's time budget first.
+    if (await reconcileSells(log)) await bumpDataVersion()
     const lookbackHours = opts.lookbackHours ?? env.initialLookbackHours
     const cursorMs = cursorBefore
       ? Date.parse(cursorBefore)

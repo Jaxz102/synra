@@ -46,8 +46,13 @@ export interface Trade extends Pick<
   | "alpacaOrderError"
   | "alpacaFilledQty"
   | "alpacaFilledAvgPrice"
+  | "takeProfitPrice"
+  | "soldQty"
+  | "soldAvgPrice"
+  | "sellError"
 > {
   postedAt: string
+  soldAt: string | null
   ticker: string | null
   issuerName: string
   insiderName: string
@@ -77,6 +82,11 @@ export async function listTrades(limit = 200): Promise<Trade[]> {
       alpacaOrderError: trades.alpacaOrderError,
       alpacaFilledQty: trades.alpacaFilledQty,
       alpacaFilledAvgPrice: trades.alpacaFilledAvgPrice,
+      takeProfitPrice: trades.takeProfitPrice,
+      soldQty: trades.soldQty,
+      soldAvgPrice: trades.soldAvgPrice,
+      soldAt: trades.soldAt,
+      sellError: trades.sellError,
       postedAt: trades.postedAt,
       ticker: stocks.ticker,
       issuerName: stocks.companyName,
@@ -92,6 +102,7 @@ export async function listTrades(limit = 200): Promise<Trade[]> {
   return rows.map(({ insiderTitle, insiderRelationship, ...t }) => ({
     ...t,
     postedAt: t.postedAt.toISOString(),
+    soldAt: iso(t.soldAt),
     insiderRole: insiderTitle ?? insiderRelationship,
   }))
 }

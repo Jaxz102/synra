@@ -56,6 +56,8 @@ export const env = {
   alpacaDataFeed: process.env.ALPACA_DATA_FEED?.trim() || "iex",
   /** Dollar amount bought on Alpaca for every posted trade. */
   alpacaOrderNotional: num(process.env.ALPACA_ORDER_NOTIONAL, 150),
+  /** Return, in percent over the average fill price, at which each new buy is sold. */
+  takeProfitPercent: num(process.env.TAKE_PROFIT_PERCENT, 15),
   /** Finnhub key for market capitalization (free tier: 60 requests/minute). Required. */
   finnhubApiKey: process.env.FINNHUB_API_KEY?.trim() ?? "",
   /** xAI key for the step 8 footnote review. Required. */

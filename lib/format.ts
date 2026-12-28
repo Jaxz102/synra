@@ -30,6 +30,10 @@ export function fmtMoneyLarge(
   return fmtMoney(n, digits)
 }
 
+/** "+15.2%" / "-3.0%" from a ratio. */
+export const fmtReturn = (r: number) =>
+  `${r >= 0 ? "+" : ""}${(r * 100).toFixed(1)}%`
+
 /** Compact currency for tiles: $4.2M, $310K. */
 export function fmtMoneyCompact(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—"
