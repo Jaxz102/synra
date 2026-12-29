@@ -1,4 +1,5 @@
 import { env } from "@/lib/env"
+import { throttle } from "@/lib/throttle"
 
 export interface AlpacaOrder {
   id: string
@@ -46,6 +47,9 @@ export function alpacaConfigured(): boolean {
   return Boolean(env.alpacaKey && env.alpacaSecret)
 }
 
+/** Alpaca allows 200 trading API requests a minute; market data has its own limit. */
+const tradingSlot = throttle("alpaca", 350)
+
 const writesStubbed = !env.isProduction
 
 export const STUB_ORDER_PREFIX = "stub-"
@@ -60,6 +64,7 @@ async function request<T>(
     throw new AlpacaError("ALPACA_KEY / ALPACA_SECRET are not set", 0)
   if (method !== "GET" && writesStubbed)
     throw new Error(`Alpaca ${method} ${path} blocked outside production`)
+  if (baseUrl === env.alpacaBaseUrl) await tradingSlot()
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
@@ -119,6 +124,55 @@ export async function getLatestTrade(symbol: string): Promise<LatestTrade> {
   return { price: res.trade.p, at: res.trade.t }
 }
 
+export interface DailyBar {
+  /** Midnight ET of the trading day. */
+  t: string
+  o: number
+  c: number
+}
+
+/** Split- and dividend-adjusted daily bars from `start` (YYYY-MM-DD) up to now, oldest first. */
+export async function getDailyBars(
+  symbols: string[],
+  start: string
+): Promise<Record<string, DailyBar[]>> {
+  const params = new URLSearchParams({
+    symbols: symbols.join(","),
+    timeframe: "1Day",
+    start,
+    adjustment: "all",
+    feed: env.alpacaDataFeed,
+    limit: "10000",
+  })
+  const res = await request<{ bars: Record<string, DailyBar[]> | null }>(
+    "GET",
+    `/v2/stocks/bars?${params}`,
+    undefined,
+    ALPACA_DATA_URL
+  )
+  return res.bars ?? {}
+}
+
+export interface AlpacaAccount {
+  equity: string
+}
+
+export const getAccount = () => request<AlpacaAccount>("GET", "/v2/account")
+
+export interface PortfolioHistory {
+  /** Unix seconds, 20:00 ET of each trading day. Today only appears once it is over. */
+  timestamp: number[]
+  equity: (number | null)[]
+  /** Equity the history starts from. */
+  base_value: number
+}
+
+export const getPortfolioHistory = () =>
+  request<PortfolioHistory>(
+    "GET",
+    "/v2/account/portfolio/history?period=all&timeframe=1D"
+  )
+
 export interface MarketClock {
   is_open: boolean
   next_open: string
@@ -143,6 +197,28 @@ export async function findOrderByClientId(
   } catch (err) {
     if (err instanceof AlpacaError && err.status === 404) return null
     throw err
+  }
+}
+
+const ORDER_PAGE = 500
+
+/** Every sell order, open or closed, submitted after `after`. */
+export async function listSellOrders(after: Date): Promise<AlpacaOrder[]> {
+  const orders: AlpacaOrder[] = []
+  let cursor = after.toISOString()
+  for (;;) {
+    const params = new URLSearchParams({
+      status: "all",
+      side: "sell",
+      direction: "asc",
+      limit: String(ORDER_PAGE),
+      after: cursor,
+    })
+    const page = await request<AlpacaOrder[]>("GET", `/v2/orders?${params}`)
+    orders.push(...page)
+    const last = page.at(-1)?.submitted_at
+    if (page.length < ORDER_PAGE || !last) return orders
+    cursor = last
   }
 }
 
@@ -181,27 +257,65 @@ export async function placeMarketBuy(req: BuyRequest): Promise<AlpacaOrder> {
     : request<AlpacaOrder>("POST", "/v2/orders", order)
 }
 
+export interface SellRequest {
+  symbol: string
+  qty: number
+  limitPrice: number
+  clientOrderId: string
+}
+
+/** A day order, the only time in force Alpaca allows for fractional quantities. */
+export async function placeLimitSell(req: SellRequest): Promise<AlpacaOrder> {
+  const order: OrderBody = {
+    symbol: req.symbol,
+    side: "sell",
+    type: "limit",
+    time_in_force: "day",
+    client_order_id: req.clientOrderId,
+    qty: fmtQty(req.qty),
+    limit_price: String(req.limitPrice),
+  }
+  return writesStubbed
+    ? stubOrder(order)
+    : request<AlpacaOrder>("POST", "/v2/orders", order)
+}
+
+/** Alpaca quantities have at most 9 decimals. */
+const fmtQty = (qty: number) => qty.toFixed(9).replace(/\.?0+$/, "")
+
 type OrderBody = Pick<
   AlpacaOrder,
   "symbol" | "side" | "type" | "time_in_force" | "client_order_id"
-> & { notional?: string; qty?: string }
+> & { notional?: string; qty?: string; limit_price?: string }
 
 function stubFill(order: OrderBody, price: number): AlpacaOrder {
-  const now = new Date().toISOString()
   const qty = order.qty ? Number(order.qty) : Number(order.notional) / price
+  const stub = stubOrder(order)
+  return {
+    ...stub,
+    status: "filled",
+    filled_qty: fmtQty(qty),
+    filled_avg_price: String(price),
+    filled_at: stub.created_at,
+  }
+}
+
+/** An accepted order that rests unfilled. */
+function stubOrder(order: OrderBody): AlpacaOrder {
+  const now = new Date().toISOString()
   console.log(
-    `[synra] alpaca: stubbed buy of ${order.symbol} (not production, no order sent)`
+    `[synra] alpaca: stubbed ${order.side} of ${order.symbol} (not production, no order sent)`
   )
   return {
     ...order,
     id: `${STUB_ORDER_PREFIX}${crypto.randomUUID()}`,
-    status: "filled",
+    status: "new",
     notional: order.notional ?? null,
     qty: order.qty ?? null,
-    limit_price: null,
-    filled_qty: qty.toFixed(9).replace(/\.?0+$/, ""),
-    filled_avg_price: String(price),
-    filled_at: now,
+    limit_price: order.limit_price ?? null,
+    filled_qty: "0",
+    filled_avg_price: null,
+    filled_at: null,
     created_at: now,
     submitted_at: now,
   }

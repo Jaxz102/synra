@@ -3,9 +3,8 @@ import { after, connection } from "next/server"
 import { env } from "@/lib/env"
 import { closeStaleRuns, currentRun, runPoll } from "@/lib/pipeline/poll"
 
-// The run continues in `after()` once the response is sent; it is still bounded by this limit.
 export const maxDuration = 300
-/** Stop starting new filings this long into the invocation, leaving room for one filing (incl. a fill wait) to finish. */
+
 const RUN_BUDGET_MS = 220_000
 
 export async function GET(req: Request) {

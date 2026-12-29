@@ -4,6 +4,10 @@ import { cache, Suspense } from "react"
 
 import { PipelineTable } from "@/components/dashboard/pipeline-table"
 import { PollControls } from "@/components/dashboard/poll-controls"
+import {
+  PortfolioCard,
+  PortfolioUnavailable,
+} from "@/components/dashboard/portfolio-card"
 import { RunsTable } from "@/components/dashboard/runs-table"
 import { SignalsTable } from "@/components/dashboard/signals-table"
 import { StatTiles } from "@/components/dashboard/stat-tiles"
@@ -11,7 +15,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { fmtDateTime } from "@/lib/format"
-import { getDashboard, getPollStatus } from "@/lib/queries"
+import { getDashboard, getPollStatus, getPortfolio } from "@/lib/queries"
 
 const pollStatus = cache(async () => {
   await connection()
@@ -20,6 +24,16 @@ const pollStatus = cache(async () => {
 
 async function LivePollControls() {
   return <PollControls status={await pollStatus()} />
+}
+
+async function PortfolioSection() {
+  await connection()
+  const portfolio = await getPortfolio().catch(() => null)
+  return portfolio ? (
+    <PortfolioCard portfolio={portfolio} />
+  ) : (
+    <PortfolioUnavailable />
+  )
 }
 
 async function DashboardBody() {
@@ -96,6 +110,10 @@ export default function Page() {
           <ThemeToggle />
         </div>
       </header>
+
+      <Suspense fallback={<Skeleton className="h-[470px] rounded-xl" />}>
+        <PortfolioSection />
+      </Suspense>
 
       <Suspense fallback={<DashboardFallback />}>
         <DashboardBody />

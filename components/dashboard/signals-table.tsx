@@ -19,7 +19,27 @@ import {
 } from "@/components/ui/table"
 import { fmtDate, fmtInt, fmtMoneyLarge, fmtRelative } from "@/lib/format"
 import type { Trade } from "@/lib/queries"
+import { fmtSellPrice, sellState } from "@/lib/sell-state"
 import { useNow } from "@/lib/use-now"
+import { cn } from "@/lib/utils"
+
+/** The sell target with its state; trades from before take-profit selling have none. */
+function TakeProfit({ trade: t }: { trade: Trade }) {
+  if (t.takeProfitPrice === null) return "—"
+  return (
+    <div className="flex flex-col">
+      <span>{fmtSellPrice(t.soldAt ? t.soldAvgPrice : t.takeProfitPrice)}</span>
+      <span
+        className={cn(
+          "text-xs text-muted-foreground",
+          t.soldAt && "text-emerald-700 dark:text-emerald-400"
+        )}
+      >
+        {sellState(t)}
+      </span>
+    </div>
+  )
+}
 
 export function SignalsTable({
   trades,
@@ -59,6 +79,7 @@ export function SignalsTable({
               <TableHead className="text-right">Value</TableHead>
               <TableHead className="text-right">Held after</TableHead>
               <TableHead>Verdict</TableHead>
+              <TableHead className="text-right">Take profit</TableHead>
               <TableHead>Posted</TableHead>
               <TableHead className="w-10" />
             </TableRow>
@@ -110,6 +131,9 @@ export function SignalsTable({
                       ? "Opportunistic"
                       : (t.classification ?? "—")}
                   </Badge>
+                </TableCell>
+                <TableCell className="text-right whitespace-nowrap tabular-nums">
+                  <TakeProfit trade={t} />
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-muted-foreground">
                   {now === null ? "" : fmtRelative(t.postedAt, now)}

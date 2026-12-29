@@ -104,6 +104,17 @@ export const trades = pgTable(
     alpacaFilledQty: doublePrecision(),
     alpacaFilledAvgPrice: numeric({ precision: 18, scale: 4, mode: "number" }),
     alpacaFilledAt: timestamp({ withTimezone: true }),
+    /** The symbol bought; `stocks.ticker` can later change to another of the issuer's share classes. */
+    alpacaSymbol: text(),
+    /** Set when the buy is posted. Null means the trade predates take-profit selling and is never sold. */
+    takeProfitPrice: numeric({ precision: 18, scale: 4, mode: "number" }),
+    /** Totals over the trade's `sell_orders`. */
+    soldQty: doublePrecision(),
+    soldAvgPrice: numeric({ precision: 18, scale: 4, mode: "number" }),
+    /** Set once every bought share is sold. */
+    soldAt: timestamp({ withTimezone: true }),
+    /** Why the latest attempt to place the sell failed; cleared when one is accepted. */
+    sellError: text(),
     ...timestamps,
   },
   (t) => [
@@ -112,6 +123,33 @@ export const trades = pgTable(
     index("trades_trade_date_idx").on(t.tradeDate.desc()),
     index("trades_posted_at_idx").on(t.postedAt.desc()),
   ]
+)
+
+/**
+ * Take-profit sells, one row per Alpaca order. They are day orders, so an unsold trade gets a new one (the next
+ * `attempt`) each trading day. The row is written before the order is sent.
+ */
+export const sellOrders = pgTable(
+  "sell_orders",
+  {
+    /** The Alpaca client order id: `<trade id>-sell-<attempt>`. */
+    id: text().primaryKey(),
+    tradeId: text()
+      .notNull()
+      .references(() => trades.id),
+    attempt: integer().notNull(),
+    /** Alpaca's order status; `pending` until Alpaca is known to have the order. */
+    status: text().notNull().default("pending"),
+    qty: doublePrecision().notNull(),
+    limitPrice: numeric({ precision: 18, scale: 4, mode: "number" }).notNull(),
+    alpacaOrderId: text(),
+    submittedAt: timestamp({ withTimezone: true }),
+    filledQty: doublePrecision().notNull().default(0),
+    filledAvgPrice: numeric({ precision: 18, scale: 4, mode: "number" }),
+    filledAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("sell_orders_trade_id_idx").on(t.tradeId)]
 )
 
 /* ---------- Pipeline state ---------- */
@@ -231,5 +269,6 @@ export const issuerCache = pgTable("issuer_cache", {
 export type StockRow = typeof stocks.$inferSelect
 export type InsiderRow = typeof insiders.$inferSelect
 export type TradeRow = typeof trades.$inferSelect
+export type SellOrderRow = typeof sellOrders.$inferSelect
 export type PollRunRow = typeof pollRuns.$inferSelect
 export type FilingRow = typeof filings.$inferSelect

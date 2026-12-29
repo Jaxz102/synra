@@ -24,12 +24,22 @@ import {
 } from "@/components/ui/table"
 import { fmtDate, fmtInt, fmtMoney, fmtMoneyCompact } from "@/lib/format"
 import type { Trade, TradeDetail } from "@/lib/queries"
+import { fmtSellPrice, sellState } from "@/lib/sell-state"
 
-function Fact({ label, value }: { label: string; value: React.ReactNode }) {
+function Fact({
+  label,
+  value,
+  note,
+}: {
+  label: string
+  value: React.ReactNode
+  note?: string
+}) {
   return (
     <div className="flex flex-col gap-0.5">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-sm font-medium tabular-nums">{value}</span>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </div>
   )
 }
@@ -126,7 +136,23 @@ export function TradeDialog({
                       : (t.alpacaOrderError ?? "—")
                 }
               />
+              {t.takeProfitPrice !== null && (
+                <Fact
+                  label="Take profit"
+                  value={
+                    t.soldAt
+                      ? `Sold ${fmtShares(t.soldQty ?? 0)} @ ${fmtSellPrice(t.soldAvgPrice)}`
+                      : `Sell at ${fmtSellPrice(t.takeProfitPrice)}`
+                  }
+                  note={`${sellState(t)}${t.soldAt ? ` · ${fmtDate(t.soldAt)}` : ""}`}
+                />
+              )}
             </div>
+            {t.sellError && (
+              <p className="text-xs text-destructive">
+                Last attempt to place the sell failed: {t.sellError}
+              </p>
+            )}
 
             <Separator />
 
